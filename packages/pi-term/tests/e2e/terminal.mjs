@@ -35,6 +35,13 @@ proc.write("printf 'ARROW_%s\\n' 'ac'");await sleep(100);
 for (const key of ['\x1b[D','\x1b[D','\x1b[1;1:1C','\x1b[1;1:1D']) { proc.write(key); await sleep(100); }
 proc.write("b\r");await wait(()=>screen().includes('│ARROW_abc '),'extended arrow corrupted command');
 }
+for (const [name,key,bytes] of [['Ctrl+Space','\x1b[32;5u','00'],['Shift+Tab','\x1b[9;2u','1b 5b 5a']]) {
+log('check '+name+' PTY bytes');
+proc.write(`stty -echo -icanon min 1 time 0; printf '\\nKEY_READY_${name.replace(/\W/g,'')}\\n'; od -An -tx1 -N${bytes.split(' ').length}; stty sane\r`);
+await wait(()=>screen().split('\n').some(line=>line.includes('│KEY_READY_'+name.replace(/\W/g,''))),'raw reader not ready');
+proc.write(key);
+await wait(()=>screen().split('\n').some(line=>line.includes('│')&&line.split('│')[1]?.trim().replace(/\s+/g,' ')===bytes),name+' PTY bytes changed');
+}
 log('close');proc.write('\x11');await wait(()=>!screen().includes('─ terminal'),'not closed');
 proc.write('\x1b[121;6u');await wait(()=>screen().includes('─ terminal'),'not reopened');await sleep(300);
 proc.write("printf 'NEWPID=%s VALUE=%s\\n' \"$$\" \"$TOGGLE_TEST\"\r");await wait(()=>/NEWPID=\d+ VALUE=/.test(screen()),'new shell failed');assert.notEqual(screen().match(/NEWPID=(\d+) VALUE=/)[1],pid);assert.ok(!/NEWPID=\d+ VALUE=still-here/.test(screen()));

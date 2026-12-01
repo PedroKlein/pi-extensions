@@ -50,6 +50,9 @@ export function keyComboToSequence(combo: string): string | null {
 	const hasAlt = parts.includes("alt");
 	const hasShift = parts.includes("shift");
 
+	if (hasCtrl && key === "space") return hasAlt ? "\x1b\x00" : "\x00";
+	if (hasShift && !hasCtrl && key === "tab") return hasAlt ? "\x1b\x1b[Z" : "\x1b[Z";
+
 	if (hasCtrl && key && key.length === 1 && key >= "a" && key <= "z") {
 		const code = key.charCodeAt(0) - 96; // ctrl+a = 1, ctrl+z = 26
 		const char = String.fromCharCode(code);

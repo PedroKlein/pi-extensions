@@ -84,6 +84,28 @@ it("hides and restores the same PTY with the configured toggle shortcut", async 
   await launch;
 });
 
+it.each([
+  ["Ctrl+Space", "\x1b[32;5u", "\x00"],
+  ["Ctrl+Alt+Space", "\x1b[32;7u", "\x1b\x00"],
+  ["Ctrl+Shift+Space", "\x1b[32;6u", "\x00"],
+  ["Shift+Tab", "\x1b[9;2u", "\x1b[Z"],
+  ["Alt+Shift+Tab", "\x1b[9;4u", "\x1b\x1b[Z"],
+  ["Space", "\x1b[32u", " "],
+  ["Tab", "\x1b[9u", "\t"],
+  ["legacy Shift+Tab", "\x1b[Z", "\x1b[Z"],
+])("forwards %s to the PTY without losing its modifier", async (_name, input, expected) => {
+  const s = await session();
+  const launch = s.launch();
+  await vi.advanceTimersByTimeAsync(0);
+  try {
+    s.screens[0].component.handleInput(input);
+    expect(boundary.processes[0].write).toHaveBeenCalledWith(expected);
+  } finally {
+    s.screens[0].component.handleInput("\x11");
+    await launch;
+  }
+});
+
 it("replaces an exited hidden PTY without leaving its old overlay open", async () => {
   const s = await session();
   const first = s.launch();
