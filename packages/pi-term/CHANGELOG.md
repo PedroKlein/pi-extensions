@@ -1,5 +1,11 @@
 # @pedro_klein/pi-term
 
+## 0.2.1
+
+### Patch Changes
+
+- 3ef8b0d: Fix toggle apps to preserve the running terminal across hide/show, with real Pi UI regression coverage.
+
 ## 0.2.0
 
 ### Minor Changes
