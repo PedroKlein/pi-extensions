@@ -112,6 +112,14 @@ pnpm build          # build for publish
 pnpm typecheck      # type-check without emitting
 ```
 
+Test the real Pi UI and PTYs without loading personal configuration or making model calls:
+
+```sh
+PI_TERM_E2E_CLI=/absolute/path/to/pi/dist/bundle/cli.js pnpm test:e2e
+```
+
+This opt-in test uses a disposable HOME, checks repeated hide/show with the same shell PID and environment, and checks that the close key starts a new shell. It defaults to `/bin/zsh`; set `TEST_SHELL=/bin/sh` to test another shell. On macOS, if a sandbox-installed `node-pty` reports `posix_spawnp failed`, check that its `prebuilds/darwin-<arch>/spawn-helper` is executable.
+
 ## License
 
 MIT
