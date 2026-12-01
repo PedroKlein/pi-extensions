@@ -29,6 +29,12 @@ const pid=screen().match(/PIDMARK=(\d+) VALUE=still-here/)[1];log('hide PID '+pi
 await wait(()=>!screen().includes('─ terminal'),'not hidden');log('restore');proc.write('\x1b[121;6u');await wait(()=>screen().includes('─ terminal'),'not restored');
 proc.write("printf 'RESTORED=%s VALUE=%s\\n' \"$$\" \"$TOGGLE_TEST\"\r");await wait(()=>screen().includes('RESTORED='+pid+' VALUE=still-here'),'state lost');
 for(let i=0;i<5;i++){proc.write('\x1b[121;6u');await wait(()=>!screen().includes('─ terminal'),'repeat hide failed');proc.write('\x1b[121;6u');await wait(()=>screen().includes('─ terminal'),'repeat restore failed');}log('five repeated toggles passed');
+if ((process.env.TEST_SHELL || '/bin/zsh').endsWith('zsh')) {
+log('extended Right Arrow edits the shell line');
+proc.write("printf 'ARROW_%s\\n' 'ac'");await sleep(100);
+for (const key of ['\x1b[D','\x1b[D','\x1b[1;1:1C','\x1b[1;1:1D']) { proc.write(key); await sleep(100); }
+proc.write("b\r");await wait(()=>screen().includes('│ARROW_abc '),'extended arrow corrupted command');
+}
 log('close');proc.write('\x11');await wait(()=>!screen().includes('─ terminal'),'not closed');
 proc.write('\x1b[121;6u');await wait(()=>screen().includes('─ terminal'),'not reopened');await sleep(300);
 proc.write("printf 'NEWPID=%s VALUE=%s\\n' \"$$\" \"$TOGGLE_TEST\"\r");await wait(()=>/NEWPID=\d+ VALUE=/.test(screen()),'new shell failed');assert.notEqual(screen().match(/NEWPID=(\d+) VALUE=/)[1],pid);assert.ok(!/NEWPID=\d+ VALUE=still-here/.test(screen()));

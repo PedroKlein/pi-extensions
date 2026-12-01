@@ -6,7 +6,7 @@
  * for keys that pi normalizes or that need translation.
  */
 
-import { matchesKey, type KeyId } from "@earendil-works/pi-tui";
+import { matchesKey, parseKey, type KeyId } from "@earendil-works/pi-tui";
 
 /**
  * Check if a key event matches a pi keybinding string like "ctrl+shift+g".
@@ -24,9 +24,18 @@ export function matchesPiKey(data: string, keyCombo: KeyId): boolean {
  * Returns null only if the key should be swallowed (not forwarded).
  */
 export function toTerminalSequence(data: string): string | null {
-	// Raw data from the terminal is already the correct escape sequence
-	// for most keys. Pi's handleInput gets the raw bytes.
-	// We just pass them through to the PTY.
+	const navigation = /^\x1b\[1;(\d+)(?::(\d+))?([ABCDHF])$/.exec(data);
+	if (navigation) {
+		if (navigation[2] === "3") return null;
+		return navigation[1] === "1"
+			? `\x1b[${navigation[3]}`
+			: `\x1b[1;${navigation[1]}${navigation[3]}`;
+	}
+	if (/^\x1b\[\d+(?::\d+)*(?:;\d+(?::\d+)?)*(?:u|~)$/.test(data)) {
+		if (/;\d+:3(?:;[^u]*)?u$/.test(data)) return null;
+		const key = parseKey(data);
+		if (key) return keyComboToSequence(key) ?? data;
+	}
 	return data;
 }
 
