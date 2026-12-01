@@ -31,7 +31,7 @@ pi install npm:@pedro_klein/pi-term
 
 Each app opens as an overlay on top of pi's TUI. It's a real PTY — full color, interactive shells, curses apps, everything works. Press the configured close key (default `ctrl+q`) to dismiss.
 
-With `toggle: true`, the app shortcut hides and restores the same terminal, preserving shell state and running programs. `/term <name>` toggles it too. The close key (default `ctrl+q`) permanently closes the terminal; the next launch starts a new process. Terminals do not survive quitting or reloading Pi. Conditional apps (`if` field) are checked lazily at launch time so startup stays fast.
+Apps can be toggled (show/hide without killing the process) or one-shot (close on exit). Conditional apps (`if` field) are checked lazily at launch time so startup stays fast.
 
 When a command exits, you can optionally:
 - Get a notification with exit code

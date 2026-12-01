@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { OverlayHandle, SelectItem } from "@earendil-works/pi-tui";
-import { matchesKey, Text } from "@earendil-works/pi-tui";
+import { Text } from "@earendil-works/pi-tui";
 import { loadConfig, type ResolvedApp } from "./config.js";
 import { TerminalOverlay } from "./terminal-component.js";
 
@@ -8,7 +8,6 @@ interface ToggleState {
 	overlay: TerminalOverlay;
 	handle: OverlayHandle;
 	hidden: boolean;
-	close: () => void;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -88,7 +87,6 @@ export default function (pi: ExtensionAPI) {
 			}
 			// Clean up dead toggle state
 			if (state) {
-				state.close();
 				toggleStates.delete(app.name);
 			}
 		}
@@ -102,9 +100,6 @@ export default function (pi: ExtensionAPI) {
 		const termHeight = (ctx.ui as any).tui?.height ?? 40;
 		const { overlayWidth, innerCols, innerRows } = calculateDimensions(app, termWidth, termHeight);
 
-		let terminal: TerminalOverlay;
-		let close: () => void;
-		let state: ToggleState | undefined;
 		const exitCode = await ctx.ui.custom<number | null>(
 			(tui, theme, _kb, done) => {
 				const overlay = new TerminalOverlay({
@@ -113,12 +108,6 @@ export default function (pi: ExtensionAPI) {
 					done,
 					app: { ...app, cwd: app.cwd || ctx.cwd },
 				});
-
-				terminal = overlay;
-				close = () => {
-					overlay.kill();
-					done(overlay.getExitCode());
-				};
 
 				// Set initial PTY dimensions based on calculated overlay size
 				overlay.resize(innerCols, innerRows);
@@ -131,24 +120,11 @@ export default function (pi: ExtensionAPI) {
 				return {
 					render: (w: number) => overlay.render(w),
 					invalidate: () => overlay.invalidate(),
-					handleInput: (data: string) => {
-						if (state && app.key && matchesKey(data, app.key) && !overlay.isExited()) {
-							state.hidden = true;
-							state.handle.setHidden(true);
-							return;
-						}
-						overlay.handleInput(data);
-					},
+					handleInput: (data: string) => overlay.handleInput(data),
 				};
 			},
 			{
 				overlay: true,
-				onHandle: (handle) => {
-					if (app.toggle) {
-						state = { overlay: terminal, handle, hidden: false, close };
-						toggleStates.set(app.name, state);
-					}
-				},
 				overlayOptions: {
 					anchor: app.anchor as any,
 					width: app.width,
@@ -157,8 +133,6 @@ export default function (pi: ExtensionAPI) {
 				},
 			}
 		);
-
-		if (state && toggleStates.get(app.name) === state) toggleStates.delete(app.name);
 
 		// Post-exit handling
 		if (app.notify) {
@@ -186,6 +160,8 @@ export default function (pi: ExtensionAPI) {
 			}
 		}
 
+		// Clean up toggle state
+		toggleStates.delete(app.name);
 	}
 
 	// /term command
@@ -352,7 +328,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		// Kill all toggle-mode processes
 		for (const [_name, state] of toggleStates) {
-			state.close();
+			state.overlay.kill();
 		}
 		toggleStates.clear();
 
