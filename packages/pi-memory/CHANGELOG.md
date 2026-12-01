@@ -1,5 +1,12 @@
 # @pedro_klein/pi-memory
 
+## 1.0.1
+
+### Patch Changes
+
+- d2f42b8: Separate default memory storage by Pi agent directory while preserving the standard agent's existing database and trusted project overrides. Add explicit SDK factory configuration, startup storage diagnostics, fail-closed initialization, and bounded concurrent SQLite startup with legacy-database and real multi-process regression tests.
+- 5460bd5: Treat project slugs literally in scoped memory queries, escaping SQL LIKE metacharacters so underscores cannot match other projects. Match pinned memories against the complete project prefix so repository names containing dots are injected consistently with memory tools.
+
 ## 1.0.0
 
 ### Major Changes
