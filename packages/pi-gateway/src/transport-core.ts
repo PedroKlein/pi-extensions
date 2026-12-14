@@ -115,11 +115,12 @@ export function createGatewayTransport(host: TransportHost): GatewayTransport {
 			api: target.realApi,
 			baseUrl: target.realAuth?.auth.baseUrl ?? target.realBaseUrl,
 		};
+		const resolvedContext = restoreGatewayContext(context);
 		const resolvedOptions = backendOptions(target, options);
 		if (target.realProvider) {
-			return target.realProvider[kind](realModel, context, resolvedOptions);
+			return target.realProvider[kind](realModel, resolvedContext, resolvedOptions);
 		}
-		return host.deliver(kind, realModel, context, resolvedOptions);
+		return host.deliver(kind, realModel, resolvedContext, resolvedOptions);
 	}
 
 	function delegate(kind: StreamKind) {
@@ -168,16 +169,92 @@ interface GatewayEvent {
 	[key: string]: unknown;
 }
 
-function projectAliasIdentity(message: Record<string, unknown>, aliasId: string): Record<string, unknown> {
-	return { ...message, api: GATEWAY_API, provider: GATEWAY_API, model: aliasId };
+interface GatewayOrigin {
+	api: string;
+	provider: string;
+	model: string;
 }
 
-function projectGatewayEvent(event: GatewayEvent, aliasId: string): GatewayEvent {
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function nonGatewayString(value: unknown): string | undefined {
+	const text = nonEmptyString(value);
+	return text && text !== GATEWAY_API ? text : undefined;
+}
+
+function readGatewayOrigin(value: unknown): GatewayOrigin | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const candidate = value as Record<string, unknown>;
+	const api = nonGatewayString(candidate.api);
+	const provider = nonGatewayString(candidate.provider);
+	const model = nonEmptyString(candidate.model);
+	if (!api || !provider || !model) return undefined;
+	return { api, provider, model };
+}
+
+function resolveOrigin(message: Record<string, unknown>, target: GatewayRouteTarget): GatewayOrigin {
+	const existing = readGatewayOrigin(message.gatewayOrigin);
+	if (existing) return existing;
+	const realModel = (target.realModel ?? {}) as Record<string, unknown>;
+	const isAlreadyProjected = message.api === GATEWAY_API || message.provider === GATEWAY_API;
+	return {
+		api: nonGatewayString(message.api) ?? target.realApi,
+		provider:
+			nonGatewayString(message.provider) ??
+			nonGatewayString(realModel.provider) ??
+			target.backendName ??
+			target.realApi,
+		model: (!isAlreadyProjected ? nonEmptyString(message.model) : undefined) ?? target.realModelId,
+	};
+}
+
+function restoreGatewayContext(context: unknown): unknown {
+	if (!context || typeof context !== "object") return context;
+	const record = context as Record<string, unknown>;
+	if (!Array.isArray(record.messages)) return context;
+
+	let changed = false;
+	const messages = record.messages.map((entry) => {
+		if (!entry || typeof entry !== "object") return entry;
+		const message = entry as Record<string, unknown>;
+		if (message.role !== "assistant") return entry;
+		if (message.api !== GATEWAY_API && message.provider !== GATEWAY_API) return entry;
+		const origin = readGatewayOrigin(message.gatewayOrigin);
+		if (!origin) return entry;
+		changed = true;
+		const { gatewayOrigin: _origin, ...rest } = message;
+		return { ...rest, api: origin.api, provider: origin.provider, model: origin.model };
+	});
+
+	return changed ? { ...record, messages } : context;
+}
+
+function projectAliasIdentity(
+	message: Record<string, unknown>,
+	aliasId: string,
+	target: GatewayRouteTarget,
+): Record<string, unknown> {
+	return {
+		...message,
+		api: GATEWAY_API,
+		provider: GATEWAY_API,
+		model: aliasId,
+		gatewayOrigin: resolveOrigin(message, target),
+	};
+}
+
+function projectGatewayEvent(
+	event: GatewayEvent,
+	aliasId: string,
+	target: GatewayRouteTarget,
+): GatewayEvent {
 	return {
 		...event,
-		...(event.error ? { error: projectAliasIdentity(event.error, aliasId) } : {}),
-		...(event.message ? { message: projectAliasIdentity(event.message, aliasId) } : {}),
-		...(event.partial ? { partial: projectAliasIdentity(event.partial, aliasId) } : {}),
+		...(event.error ? { error: projectAliasIdentity(event.error, aliasId, target) } : {}),
+		...(event.message ? { message: projectAliasIdentity(event.message, aliasId, target) } : {}),
+		...(event.partial ? { partial: projectAliasIdentity(event.partial, aliasId, target) } : {}),
 	};
 }
 
@@ -195,9 +272,9 @@ interface RetryingStreamInput {
 function retryingStream(input: RetryingStreamInput): AsyncIterable<GatewayEvent> & { result(): Promise<unknown> } {
 	const output = new GatewayEventStream();
 	const attempted = new Set<string>();
-	const push = (event: GatewayEvent) => output.push(projectGatewayEvent(event, input.aliasId));
 
 	async function pump(source: AsyncIterable<GatewayEvent>, target: GatewayRouteTarget): Promise<"complete" | "error"> {
+		const push = (event: GatewayEvent) => output.push(projectGatewayEvent(event, input.aliasId, target));
 		const currentBackend = input.backendName(target);
 		attempted.add(currentBackend);
 		const buffered: GatewayEvent[] = [];

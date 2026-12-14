@@ -1,3 +1,4 @@
+import { convertMessages as convertGoogleMessages } from "@earendil-works/pi-ai/api/google-shared";
 import { describe, expect, it, vi } from "vitest";
 
 import { createGatewayTransport, type UnknownModel } from "../src/transport-core.js";
@@ -93,6 +94,11 @@ describe("gateway transport failover", () => {
 			api: "gateway",
 			provider: "gateway",
 			model: "heavy-1",
+			gatewayOrigin: {
+				api: "test-api",
+				provider: "backend-b",
+				model: "real-model",
+			},
 		});
 		expect(reportUsage).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -136,5 +142,243 @@ describe("gateway transport failover", () => {
 		expect(deliver).toHaveBeenCalledTimes(1);
 		expect(onFailure).not.toHaveBeenCalled();
 		expect(events.map((event) => event.type)).toEqual(["start", "text_delta", "error"]);
+	});
+
+	it("preserves thought signatures across multi-turn same-backend replay without leaking origin", async () => {
+		const signature = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=";
+		const realModel = {
+			id: "gemini-3.5-example",
+			api: "google-generative-ai",
+			provider: "backend-a",
+			input: ["text"],
+		};
+		let capturedContext: any;
+		let callCount = 0;
+
+		const deliver = vi.fn((_kind: unknown, model: UnknownModel, context: unknown) => {
+			callCount++;
+			if (callCount === 1) {
+				const turn1 = {
+					role: "assistant",
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					content: [
+						{ type: "thinking", thinking: "plan", thinkingSignature: signature },
+						{
+							type: "toolCall",
+							id: "call_1",
+							name: "bash",
+							arguments: { command: "ls" },
+							thoughtSignature: signature,
+						},
+					],
+					stopReason: "toolUse",
+					timestamp: 1,
+				};
+				return source([
+					{ type: "start", partial: turn1 },
+					{ type: "done", reason: "toolUse", message: turn1 },
+				]);
+			}
+
+			capturedContext = context;
+			const turn2 = {
+				role: "assistant",
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				content: [{ type: "text", text: "done" }],
+				stopReason: "stop",
+				timestamp: 3,
+			};
+			return source([
+				{ type: "start", partial: turn2 },
+				{ type: "done", reason: "stop", message: turn2 },
+			]);
+		});
+
+		const transport = createGatewayTransport({ deliver });
+		transport.setRoutes({
+			"heavy-1": {
+				backendName: "backend-a",
+				realApi: "google-generative-ai",
+				realModelId: realModel.id,
+				realBaseUrl: "https://backend-a.example",
+				realModel,
+			},
+		});
+
+		const turn1Events = await collect(
+			transport.streamSimple(
+				{ id: "heavy-1", provider: "gateway", api: "gateway" },
+				{ messages: [{ role: "user", content: "run ls", timestamp: 0 }] },
+				{},
+			),
+		);
+		const projectedTurn1 = turn1Events.at(-1).message;
+		expect(projectedTurn1).toMatchObject({
+			api: "gateway",
+			provider: "gateway",
+			model: "heavy-1",
+		});
+
+		const callerContext = {
+			messages: [
+				{ role: "user", content: "run ls", timestamp: 0 },
+				projectedTurn1,
+				{
+					role: "toolResult",
+					toolCallId: "call_1",
+					toolName: "bash",
+					content: [{ type: "text", text: "ok" }],
+					isError: false,
+					timestamp: 2,
+				},
+			],
+		};
+
+		await collect(
+			transport.streamSimple({ id: "heavy-1", provider: "gateway", api: "gateway" }, callerContext, {}),
+		);
+
+		expect(capturedContext.messages[1]).toMatchObject({
+			api: "google-generative-ai",
+			provider: "backend-a",
+			model: "gemini-3.5-example",
+		});
+		expect(capturedContext.messages[1]).not.toHaveProperty("gatewayOrigin");
+		expect(callerContext.messages[1]).toMatchObject({
+			api: "gateway",
+			provider: "gateway",
+			model: "heavy-1",
+		});
+
+		const wireContents = convertGoogleMessages(realModel as never, capturedContext as never);
+		const modelTurn = wireContents.find((entry) => entry.role === "model");
+		const functionCallPart = modelTurn?.parts?.find((part) => "functionCall" in part);
+		expect(functionCallPart).toMatchObject({
+			functionCall: { name: "bash", id: "call_1" },
+			thoughtSignature: signature,
+		});
+	});
+
+	it("keeps originating backend identity distinct after failover so foreign signatures are stripped", async () => {
+		const signature = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=";
+		const modelA = {
+			id: "gemini-3.5-example",
+			api: "google-generative-ai",
+			provider: "backend-a",
+			input: ["text"],
+		};
+		const modelB = {
+			id: "gemini-3.5-example",
+			api: "google-generative-ai",
+			provider: "backend-b",
+			input: ["text"],
+		};
+		let capturedModelBContext: any;
+
+		const deliver = vi.fn((_kind: unknown, model: UnknownModel, context: unknown) => {
+			if (model.provider === "backend-a") {
+				const turn1 = {
+					role: "assistant",
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					content: [
+						{
+							type: "toolCall",
+							id: "call_1",
+							name: "bash",
+							arguments: { command: "ls" },
+							thoughtSignature: signature,
+						},
+					],
+					stopReason: "toolUse",
+					timestamp: 1,
+				};
+				return source([
+					{ type: "start", partial: turn1 },
+					{ type: "done", reason: "toolUse", message: turn1 },
+				]);
+			}
+			capturedModelBContext = context;
+			const turn2 = {
+				role: "assistant",
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				content: [{ type: "text", text: "ok" }],
+				stopReason: "stop",
+				timestamp: 3,
+			};
+			return source([
+				{ type: "start", partial: turn2 },
+				{ type: "done", reason: "stop", message: turn2 },
+			]);
+		});
+
+		const transport = createGatewayTransport({ deliver });
+		transport.setRoutes({
+			"heavy-1": {
+				backendName: "backend-a",
+				realApi: "google-generative-ai",
+				realModelId: modelA.id,
+				realBaseUrl: "https://backend-a.example",
+				realModel: modelA,
+			},
+		});
+
+		const turn1Events = await collect(
+			transport.streamSimple(
+				{ id: "heavy-1", provider: "gateway", api: "gateway" },
+				{ messages: [{ role: "user", content: "run ls", timestamp: 0 }] },
+				{},
+			),
+		);
+		const projectedTurn1 = turn1Events.at(-1).message;
+
+		transport.setRoutes({
+			"heavy-1": {
+				backendName: "backend-b",
+				realApi: "google-generative-ai",
+				realModelId: modelB.id,
+				realBaseUrl: "https://backend-b.example",
+				realModel: modelB,
+			},
+		});
+
+		await collect(
+			transport.streamSimple(
+				{ id: "heavy-1", provider: "gateway", api: "gateway" },
+				{
+					messages: [
+						{ role: "user", content: "run ls", timestamp: 0 },
+						projectedTurn1,
+						{
+							role: "toolResult",
+							toolCallId: "call_1",
+							toolName: "bash",
+							content: [{ type: "text", text: "ok" }],
+							isError: false,
+							timestamp: 2,
+						},
+					],
+				},
+				{},
+			),
+		);
+
+		expect(capturedModelBContext.messages[1]).toMatchObject({
+			api: "google-generative-ai",
+			provider: "backend-a",
+			model: "gemini-3.5-example",
+		});
+
+		const wireContents = convertGoogleMessages(modelB as never, capturedModelBContext as never);
+		const modelTurn = wireContents.find((entry) => entry.role === "model");
+		const functionCallPart = modelTurn?.parts?.find((part) => "functionCall" in part);
+		expect(functionCallPart).not.toHaveProperty("thoughtSignature");
 	});
 });
