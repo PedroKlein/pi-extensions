@@ -66,11 +66,27 @@ Owned branches, PRs, and issues are recorded only in hidden Pi session entries. 
 
 Autonomy applies only to internally owned resources. Mutations of existing PRs or issues remain confirmation-gated per action, with the exact outbound content shown before execution. Ambiguous network outcomes are reconciled against GitHub before another mutation is attempted.
 
+## Shell mutation guard
+
+The shell guard blocks obvious model-issued `git push` and mutating `gh` commands by default. Set `pi-github.shellMutationGuard` to `false` in the active agent directory's `settings.json` to use the CLI directly:
+
+```json
+{
+  "pi-github": {
+    "shellMutationGuard": false
+  }
+}
+```
+
+Only the literal boolean `false` disables the guard. Project settings cannot disable it. Reload Pi after changing the setting.
+
+The opt-out does not grant authority to typed tools or relax their session, host, repository, ownership, force-push, or default-branch restrictions. It also does not override another extension's command policy.
+
+CLI operations can target repositories outside the session's working directory with `git -C <path>` and `gh --repo <host>/<owner>/<repo>`. Typed tools remain bound to the session's repository; use a separate session/grant or the CLI for another target. With the shell guard disabled, user authorization for PR merges and other remote mutations is a prompt/workflow policy, not enforced by this extension.
+
 ## Safety model
 
-This package is a workflow guardrail, not an operating-system credential sandbox. It uses typed operations, session grants, ownership checks, confirmation prompts, and blocking of obvious model-issued `git push` and mutating `gh` commands. It does not prevent deliberate credential or network bypass by arbitrary local code.
-
-The existing global `pi-guardrails` push denial remains unchanged. Only `github_ship` performs an authorized push, and only to its owned or explicitly adopted branch.
+This package is a workflow guardrail, not an operating-system credential sandbox. It uses typed operations, session grants, ownership checks, confirmation prompts, and an optional shell mutation guard. It does not prevent deliberate credential or network bypass by arbitrary local code. Global `pi-guardrails` rules remain independent and must be configured to match the desired CLI workflow.
 
 ## Development
 

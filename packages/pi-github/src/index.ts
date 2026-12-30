@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { GitHubAdapter } from "./adapter.js";
 import { AUTHORITY_ENTRY_TYPE, createAuthorityStore, replayAuthority, type AuthorityGrant } from "./authority.js";
 import { registerAuthorityCommand } from "./authority-command.js";
@@ -14,6 +14,7 @@ import { GitHubShipPort, registerGitHubShip, type ShipPort } from "./ship.js";
 export default function githubExtension(pi: ExtensionAPI): void {
   const adapter = new GitHubAdapter();
   let sessionId = "";
+  let shellMutationGuard = true;
   let authority = createAuthorityStore(sessionId, (transition) => pi.appendEntry(AUTHORITY_ENTRY_TYPE, transition));
   let activeAbort = new AbortController();
   const operationSignal = (signal?: AbortSignal) => signal
@@ -139,6 +140,10 @@ export default function githubExtension(pi: ExtensionAPI): void {
   registerGitHubShip(pi, "hidden", shipDependencies);
 
   pi.on("session_start", async (_event, ctx) => {
+    const settings = SettingsManager.create(ctx.cwd, getAgentDir()).getGlobalSettings() as {
+      "pi-github"?: { shellMutationGuard?: unknown };
+    };
+    shellMutationGuard = settings["pi-github"]?.shellMutationGuard !== false;
     sessionId = ctx.sessionManager.getSessionId();
     authority = createAuthorityStore(
       sessionId,
@@ -149,7 +154,7 @@ export default function githubExtension(pi: ExtensionAPI): void {
     setShipExposure(authority.current().grant);
   });
   pi.on("tool_call", async (event) => {
-    if (event.toolName !== "bash") return;
+    if (!shellMutationGuard || event.toolName !== "bash") return;
     const input = event.input as { command?: unknown };
     if (typeof input.command !== "string") return;
     const reason = blockedGitHubMutation(input.command);

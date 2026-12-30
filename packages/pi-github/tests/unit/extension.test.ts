@@ -1,4 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import githubExtension from "../../src/index.js";
 
@@ -36,6 +39,47 @@ function harness(): Harness {
 }
 
 describe("pi-github extension", () => {
+  it.each([
+    { name: "default", settings: {}, blocked: true },
+    { name: "explicitly enabled", settings: { "pi-github": { shellMutationGuard: true } }, blocked: true },
+    { name: "explicitly disabled", settings: { "pi-github": { shellMutationGuard: false } }, blocked: false },
+    { name: "invalid value", settings: { "pi-github": { shellMutationGuard: "false" } }, blocked: true },
+  ])("uses the $name shell mutation guard without granting typed-tool authority", async ({ settings, blocked }) => {
+    const agentDir = mkdtempSync(join(tmpdir(), "pi-github-settings-"));
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    writeFileSync(join(agentDir, "settings.json"), JSON.stringify(settings));
+    mkdirSync(join(agentDir, ".pi"));
+    writeFileSync(join(agentDir, ".pi/settings.json"), JSON.stringify({ "pi-github": { shellMutationGuard: false } }));
+    try {
+      const subject = harness();
+      githubExtension(subject.pi);
+      const ctx = {
+        cwd: agentDir,
+        sessionManager: { getSessionId: () => "session-a", getBranch: () => [] },
+      } as unknown as ExtensionContext;
+      for (const handler of subject.handlers.get("session_start") ?? []) await handler({}, ctx);
+      for (const command of ["git push origin main", "gh pr merge 42 --repo github.com/org/other --squash"]) {
+        const results = await Promise.all((subject.handlers.get("tool_call") ?? [])
+          .map((handler) => handler({ toolName: "bash", input: { command } }, ctx)));
+        expect(results.some((result: any) => result?.block)).toBe(blocked);
+      }
+      if (!blocked) {
+        for (const command of ["git -C /tmp/other push origin main", "gh --repo github.com/org/other pr merge 42 --squash"]) {
+          for (const handler of subject.handlers.get("tool_call") ?? []) {
+            expect(await handler({ toolName: "bash", input: { command } }, ctx)).toBeUndefined();
+          }
+        }
+      }
+      expect(subject.tools.get("github_ship").exposure).toBe("hidden");
+      expect(subject.active).not.toContain("github_ship");
+    } finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
   it("loads and registers its tools and command", () => {
     const subject = harness();
 
@@ -50,6 +94,7 @@ describe("pi-github extension", () => {
     githubExtension(subject.pi);
     const sessionId = "session-a";
     const ctx = {
+      cwd: process.cwd(),
       sessionManager: {
         getSessionId: () => sessionId,
         getBranch: () => [{
